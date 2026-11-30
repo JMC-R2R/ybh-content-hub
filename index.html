@@ -3040,6 +3040,100 @@ async function wgrClick(e){
 }
 {const _wgrBoot=boot;boot=async function(){await _wgrBoot();wgrLoad();};}
 /* ==== WG-REVIEW END ==== */
+/* ==== WG-REMIND BEGIN ==== */
+/* Send reminder for Warragul (R2R, 30/11/2026). Ready to Rank staff only. Lists every Warragul Google post and
+   social post or story still waiting on the clinic, all ticked, plus the clinic people to send to (Tara and James
+   ticked). Sends the branded Warragul reminder email through ch_send_reminder_wg. */
+(function(){
+  const css=document.createElement('style');
+  css.textContent=`
+  .wgrm-bar{display:flex;justify-content:flex-end;margin-top:14px}
+  .wgrm-back{position:fixed;inset:0;background:rgba(30,10,30,.45);z-index:90;display:flex;align-items:flex-start;justify-content:center;padding:max(16px,4vh) max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));overflow-y:auto}
+  .wgrm{background:#fff;border-radius:16px;max-width:560px;width:100%;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+  .wgrm h2{font-family:var(--head);font-size:20px;margin:0 0 4px;color:var(--purple)}
+  .wgrm p.s{margin:0 0 14px;color:var(--ink-soft);font-size:14px}
+  .wgrm h3{font-family:var(--head);font-size:14px;margin:16px 0 6px}
+  .wgrm ul{list-style:none;margin:0;padding:0;max-height:220px;overflow-y:auto;border:1px solid #eee;border-radius:10px}
+  .wgrm li label{display:flex;gap:8px;align-items:flex-start;padding:7px 10px;font-size:13.5px;border-bottom:1px solid #f3eef3;cursor:pointer}
+  .wgrm li:last-child label{border-bottom:0}
+  .wgrm li label span.k{font-size:11px;font-weight:800;color:var(--purple);text-transform:uppercase;letter-spacing:.5px;white-space:nowrap}
+  .wgrm textarea{width:100%;box-sizing:border-box;border:2px solid var(--lilac-2);border-radius:10px;padding:8px 10px;font:inherit;font-size:14px;resize:vertical}
+  .wgrm .gp-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+  .wgrm .empty{padding:10px;color:var(--ink-soft);font-size:13.5px}`;
+  document.head.appendChild(css);
+
+  const curMonth=(()=>{const d=new Date(new Date().toLocaleString('en-US',{timeZone:'Australia/Melbourne'}));return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');})();
+  const mon=k=>{try{return monName(k);}catch(e){return k;}};
+
+  async function waitingItems(){
+    let gp=POSTS.rows;
+    if(!POSTS.loaded||!gp.length){const {data}=await sb.rpc('ybh_gbp_posts');gp=data||[];}
+    const g=gp.filter(r=>!r.approved&&!r.not_approved&&String(r.month_key)>=curMonth)
+      .map(r=>({id:r.id,label:r.title,month:r.month_key,type:'Google post'}));
+    let rows=WGR.rows;
+    if(!WGR.loaded){const {data}=await sb.rpc('ybh_post_reviews_list',{p_location:'warragul'});rows={};(data||[]).forEach(r=>rows[r.post_key]=r);}
+    const seen=new Set(), s=[];
+    document.querySelectorAll('#view-socialplan .sp-card').forEach(c=>{
+      const k=wgrKey(c); if(!k||seen.has(k))return; seen.add(k);
+      const st=(rows[k]||{}).status; if(st==='approved'||st==='changes')return;
+      if(k.slice(0,7)<curMonth)return;
+      const kind=wgrKind(c); s.push({key:k,label:wgrLabel(c),kind,month:k.slice(0,7),type:kind==='story'?'Story':'Social post'});
+    });
+    return {g,s};
+  }
+  function itemList(arr,name){
+    if(!arr.length)return '<div class="empty">Nothing waiting.</div>';
+    return '<ul>'+arr.map((x,i)=>`<li><label><input type="checkbox" checked data-${name}="${i}"><span><span class="k">${esc(x.type)} · ${esc(mon(x.month))}</span><br>${esc(x.label)}</span></label></li>`).join('')+'</ul>';
+  }
+  async function open(){
+    const back=document.createElement('div');back.className='wgrm-back';
+    back.innerHTML='<div class="wgrm" role="dialog" aria-modal="true" aria-labelledby="wgrm-h"><h2 id="wgrm-h">Send a reminder</h2><p class="s">Loading what is waiting…</p></div>';
+    document.body.appendChild(back);
+    back.addEventListener('click',e=>{if(e.target===back)back.remove();});
+    let items,people;
+    try{
+      items=await waitingItems();
+      const {data,error}=await sb.rpc('ch_wg_reminder_recipients');if(error)throw error;people=data||[];
+    }catch(e){back.querySelector('.s').textContent='Could not load the list. Refresh the page and try again.';return;}
+    const def=new Set(['tara@yourbodyhub.com.au','james@yourbodyhub.com.au']);
+    const box=back.querySelector('.wgrm');
+    box.innerHTML=`<h2 id="wgrm-h">Send a reminder</h2>
+      <p class="s">The clinic gets the branded Warragul email listing what you tick, grouped by month.</p>
+      <h3>Google posts (${items.g.length})</h3>${itemList(items.g,'g')}
+      <h3>Social posts and stories (${items.s.length})</h3>${itemList(items.s,'s')}
+      <h3>Send to</h3><ul>${people.map((p,i)=>`<li><label><input type="checkbox" data-p="${i}" ${def.has(p.email)?'checked':''}><span>${esc(p.name)} <span style="color:var(--ink-soft)">${esc(p.email)}</span></span></label></li>`).join('')}</ul>
+      <h3>Note to the clinic (optional)</h3><textarea id="wgrm-note" rows="3" maxlength="500" placeholder="For example: Here is everything for December, so it can all be scheduled before our break."></textarea>
+      <div class="gp-acts"><button type="button" class="btn2 ghost" data-x>Cancel</button><button type="button" class="btn2 pri" data-go>Send reminder</button></div>`;
+    box.querySelector('[data-x]').onclick=()=>back.remove();
+    box.querySelector('[data-go]').onclick=async ev=>{
+      const b=ev.currentTarget;
+      const gp=[...box.querySelectorAll('[data-g]:checked')].map(x=>items.g[+x.dataset.g].id);
+      const so=[...box.querySelectorAll('[data-s]:checked')].map(x=>{const it=items.s[+x.dataset.s];return {key:it.key,label:it.label,kind:it.kind};});
+      const to=[...box.querySelectorAll('[data-p]:checked')].map(x=>people[+x.dataset.p].email);
+      if(!gp.length&&!so.length){toast('Tick at least one post');return;}
+      if(!to.length){toast('Pick who to send it to');return;}
+      b.disabled=true;b.textContent='Sending…';
+      const {error}=await sb.rpc('ch_send_reminder_wg',{p_gbp:gp,p_social:so,p_note:document.getElementById('wgrm-note').value,p_recipients:to});
+      if(error){b.disabled=false;b.textContent='Send reminder';toast(error.message||'Could not send. Try again.');return;}
+      back.remove();
+      const names=to.map(e=>{const p=people.find(x=>x.email===e);return p?String(p.name).split(' ')[0]:e;});
+      toast('Reminder sent to '+(names.length>1?names.slice(0,-1).join(', ')+' and '+names[names.length-1]:names[0]));
+    };
+  }
+  function addButtons(){
+    ['view-posts','view-socialplan'].forEach(id=>{
+      const top=document.querySelector('#'+id+' .wg-top .wrap');
+      if(!top||top.querySelector('.wgrm-bar'))return;
+      const bar=document.createElement('div');bar.className='wgrm-bar';
+      bar.innerHTML='<button type="button" class="btn2 pri">Send reminder</button>';
+      bar.querySelector('button').onclick=open;
+      top.appendChild(bar);
+    });
+  }
+  const t=setInterval(()=>{if(ME&&ME.email){clearInterval(t);if(ME.staff)addButtons();}},500);
+})();
+/* ==== WG-REMIND END ==== */
+
 /* ==== WG-MONTHS BEGIN ==== */
 /* Month cards on the Warragul Social posts tab (Jhen 27/11/2026). Each month is a section[data-wgmonth];
    the cards count approvals from WG-REVIEW's rows, whose keys start with the month folder (2026-12/...). */
