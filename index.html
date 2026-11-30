@@ -3160,6 +3160,76 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
 wgmStrip();
 /* ==== WG-MONTHS END ==== */
 
+/* ==== WG-CLIENTVIEW BEGIN ==== */
+/* Client view for Ready to Rank staff (Jhen 30/11/2026), like the Content plan's Admin view / Client view on the
+   other hubs. Staff press "Client view" by Sign out and the hub reloads as the clinic sees it: no Send reminder,
+   no Download post / story, no admin release panel, no Remove on requests. It is a preview, not an impersonation:
+   the session is still the staff login, so every write (comments, approvals, requests, uploads) is refused while it
+   is on. The choice lasts for this browser tab only and is cleared on Sign out.
+   Inside the main Your Body Hub hub (embed=socials frame) there is no separate switch: the frame follows the
+   parent hub's own Admin view / Client view toggle and reloads itself when that toggle changes. */
+(function(){
+  const KEY='ybh-client-view';
+  const parentPreview=()=>{try{return !!(EMBED&&window.parent!==window&&window.parent.document.body.classList.contains('client-preview'));}catch(e){return false;}};
+  let on=false;
+  if(EMBED)on=parentPreview();
+  else{try{on=sessionStorage.getItem(KEY)==='1';}catch(e){}}
+  function followParent(){
+    if(!EMBED||followParent.done)return; followParent.done=true;
+    try{new MutationObserver(()=>{if(parentPreview()!==on)location.reload();})
+      .observe(window.parent.document.body,{attributes:true,attributeFilter:['class']});}catch(e){}
+  }
+  const css=document.createElement('style');
+  css.textContent=`
+  .cv-bar{display:none;position:sticky;top:0;z-index:95;background:#f5b301;color:#1a1a1a;font-weight:700;font-size:13.5px;text-align:center;padding:9px 16px}
+  body.client-preview .cv-bar{display:block}
+  .cv-bar button{margin-left:10px;appearance:none;border:1px solid #1a1a1a;background:#fff;border-radius:20px;padding:3px 12px;font:inherit;font-size:12.5px;cursor:pointer}`;
+  document.head.appendChild(css);
+  function setOn(v){try{v?sessionStorage.setItem(KEY,'1'):sessionStorage.removeItem(KEY);}catch(e){}location.reload();}
+  function addToggle(){
+    if(document.getElementById('cvTog'))return;
+    const so=document.getElementById('signout'); if(!so)return;
+    const b=document.createElement('button'); b.type='button'; b.id='cvTog';
+    b.textContent=on?'Exit client view':'Client view';
+    b.title=on?'Back to the admin view':'See the hub exactly as the clinic sees it';
+    b.onclick=()=>setOn(!on);
+    so.parentNode.insertBefore(b,so);
+    so.addEventListener('click',()=>{try{sessionStorage.removeItem(KEY);}catch(e){}},true);
+    if(on&&!document.querySelector('.cv-bar')){
+      const bar=document.createElement('div'); bar.className='cv-bar';
+      bar.innerHTML='Client view: this is exactly what the clinic sees. Nothing you click here is saved.<button type="button">Exit client view</button>';
+      bar.querySelector('button').onclick=()=>setOn(false);
+      document.body.insertBefore(bar,document.body.firstChild);
+    }
+  }
+  /* Reads pass straight through. While previewing, inserts, updates, upserts, deletes, uploads and any RPC not on
+     the read list resolve with an error instead of reaching the database, and a toast says why. */
+  function guardWrites(){
+    if(sb.__cvGuard)return; sb.__cvGuard=true;
+    const READ=new Set(['ybh_gbp','ybh_gbp_posts','ybh_post_reviews_list']);
+    const refuse=()=>{setTimeout(()=>{try{toast('Client view is read-only. Exit client view to make changes.');}catch(e){}},60);
+      return Promise.resolve({data:null,error:{message:'Client view is read-only. Exit client view to make changes.'}});};
+    const from=sb.from.bind(sb), rpc=sb.rpc.bind(sb);
+    sb.from=t=>{const q=from(t);['insert','update','upsert','delete'].forEach(m=>{
+      q[m]=()=>{const c=new Proxy({},{get:(o,k)=>k==='then'?(res,rej)=>refuse().then(res,rej):()=>c});return c;};});return q;};
+    sb.rpc=(fn,...a)=>READ.has(fn)?rpc(fn,...a):refuse();
+    if(sb.storage&&sb.storage.from){const sf=sb.storage.from.bind(sb.storage);
+      sb.storage.from=bk=>{const s=sf(bk);['upload','update','remove','move','copy'].forEach(m=>{if(typeof s[m]==='function')s[m]=()=>refuse();});return s;};}
+  }
+  const realWho=whoAmI;
+  whoAmI=async function(){
+    const me=await realWho();
+    if(!me||!me.staff)return me;          /* only Ready to Rank logins get the switch */
+    if(EMBED)followParent(); else addToggle();
+    if(!on)return me;
+    guardWrites();
+    document.body.classList.add('client-preview');
+    /* the same identity a clinic approver has: content and reports as the staff login, can approve and comment */
+    return Object.assign({},me,{staff:false,admin:false,approve:true,comment:true,preview:true});
+  };
+})();
+/* ==== WG-CLIENTVIEW END ==== */
+
 start();
 </script>
 </body>
