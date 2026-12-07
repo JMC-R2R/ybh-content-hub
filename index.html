@@ -2946,10 +2946,16 @@ tabs.posts.addEventListener('click',()=>{if(!POSTS.loaded)loadPosts();});
   .wgr textarea{width:100%;box-sizing:border-box;border:2px solid var(--lilac-2);border-radius:10px;padding:8px 10px;font:inherit;font-size:14px;resize:vertical}
   .sp-card.wgr-ok{border-color:#1c9b5e;box-shadow:inset 0 4px 0 #1c9b5e}
   .sp-card.wgr-chg{border-color:#d92d20;box-shadow:inset 0 4px 0 #d92d20}
-  .wgr a.wgr-dl{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}`;
+  .wgr a.wgr-dl{text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+  /* WG-ASSIGN */
+  .wgr-as{margin-top:8px;font-size:12.5px;color:var(--ink-soft)}
+  .wgr-as b{color:var(--purple-deep)}
+  .wgr select{width:100%;box-sizing:border-box;border:2px solid var(--lilac-2);border-radius:10px;padding:8px 10px;font:inherit;font-size:14px;background:#fff;margin-bottom:8px}
+  .pill.pubd{background:#e3f0ff;color:#1b4f9c}
+  .sp-card.wgr-pubd{box-shadow:inset 0 4px 0 #1b4f9c;border-color:#1b4f9c}`;
   document.head.appendChild(css);
 })();
-const WGR={rows:{},loaded:false,bound:false};
+const WGR={rows:{},loaded:false,bound:false,team:[]};
 function wgrKey(c){
   const m=c.querySelector('img[src*="assets/warragul-social/"],video[src*="assets/warragul-social/"]');
   if(!m)return null;
@@ -2969,7 +2975,10 @@ function wgrHtml(k,kind){
   const r=WGR.rows[k]||{}, done=r.status==='approved', chg=r.status==='changes', K=kind==='story'?'story':'post';
   const when=r.status_at?fmtWhen(r.status_at):'';
   let h=`<div class="wgr-st">${done?'<span class="pill done">Approved</span>':chg?'<span class="pill open">Changes requested</span>':'<span class="pill">Waiting on you</span>'}`
-    +(done&&r.status_by?`<span>by ${esc(r.status_by)}${when?', '+esc(when):''}</span>`:'')+`</div>`;
+    +(done&&r.status_by?`<span>by ${esc(r.status_by)}${when?', '+esc(when):''}</span>`:'')
+    +(r.published_at?`<span class="pill pubd">Published</span><span>${esc(fmtWhen(r.published_at))}</span>`:'')+`</div>`;
+  /* WG-ASSIGN: who the clinic has asked to review it */
+  if(r.assigned_to)h+=`<div class="wgr-as">Assigned to <b>${esc(r.assigned_to)}</b>${r.assigned_by?' by '+esc(r.assigned_by):''}${r.assigned_at?', '+esc(fmtWhen(r.assigned_at)):''}${r.assign_note?'<br>'+esc(r.assign_note):''}</div>`;
   if(chg&&r.feedback)h+=`<div class="gp-fb"><b>${ME.staff?'Client feedback':'Your feedback'}${r.status_by?' ('+esc(r.status_by)+')':''}</b>${esc(r.feedback)}</div>`;
   if(r.comment)h+=`<div class="wgr-cm"><b>Comment${r.comment_by?' from '+esc(r.comment_by):''}</b>${esc(r.comment)}</div>`;
   h+='<div class="gp-acts">';
@@ -2983,6 +2992,10 @@ function wgrHtml(k,kind){
     if(chg)h+=`<button type="button" class="btn2 ghost" data-wgr="undo">Withdraw feedback</button>`;
   }
   if(wgrCanComment())h+=`<button type="button" class="btn2 ghost" data-wgr="cm">${r.comment?'Edit comment':'Comment'}</button>`;
+  /* WG-ASSIGN */
+  if(wgrCanComment())h+=`<button type="button" class="btn2 ghost" data-wgr="as">${r.assigned_to?'Reassign':'Assign'}</button>`;
+  if(ME.staff)h+=r.published_at?`<button type="button" class="btn2 ghost" data-wgr="unpub">Undo published</button>`
+                               :`<button type="button" class="btn2" data-wgr="pub">Mark as published</button>`;
   h+='</div>';
   h+=`<div class="gp-rej" data-wgrbox="chg" hidden><label>What would you like us to change?</label>
       <textarea rows="3" placeholder="For example: can we use a different photo?">${esc(chg?r.feedback||'':'')}</textarea>
@@ -2990,12 +3003,18 @@ function wgrHtml(k,kind){
   h+=`<div class="gp-rej" data-wgrbox="cm" hidden><label>Your comment</label>
       <textarea rows="3" placeholder="Anything you'd like us to know about this ${K}">${esc(r.comment||'')}</textarea>
       <div class="gp-acts"><button type="button" class="btn2 pri" data-wgr="sendcm">Save comment</button>${r.comment?'<button type="button" class="btn2 ghost" data-wgr="delcm">Remove comment</button>':''}<button type="button" class="btn2 ghost" data-wgr="cancel">Cancel</button></div></div>`;
+  /* WG-ASSIGN */
+  h+=`<div class="gp-rej" data-wgrbox="as" hidden><label>Who should review this ${K}? We'll email them a link.</label>
+      <select>${'<option value="">Choose someone</option>'+WGR.team.map(t=>`<option value="${esc(t.email)}"${t.email===r.assigned_to_email?' selected':''}>${esc(t.name)}</option>`).join('')}</select>
+      <textarea rows="2" placeholder="Add a note (optional)">${esc(r.assign_note||'')}</textarea>
+      <div class="gp-acts"><button type="button" class="btn2 pri" data-wgr="sendas">Assign and email</button>${r.assigned_to?'<button type="button" class="btn2 ghost" data-wgr="unas">Remove assignment</button>':''}<button type="button" class="btn2 ghost" data-wgr="cancel">Cancel</button></div></div>`;
   return h;
 }
 function wgrPaint(c){
   const k=c.dataset.wgrKey; if(!k)return;
   const r=WGR.rows[k]||{};
-  c.classList.toggle('wgr-ok',r.status==='approved');c.classList.toggle('wgr-chg',r.status==='changes');
+  c.classList.toggle('wgr-ok',r.status==='approved'&&!r.published_at);c.classList.toggle('wgr-chg',r.status==='changes');
+  c.classList.toggle('wgr-pubd',!!r.published_at);
   let box=c.querySelector(':scope > .wgr');
   if(!box){box=document.createElement('div');box.className='wgr';c.appendChild(box);}
   box.innerHTML=wgrHtml(k,c.dataset.wgrKind);
@@ -3012,6 +3031,8 @@ async function wgrLoad(){
   const {data,error}=await sb.rpc('ybh_post_reviews_list',{p_location:'warragul'});
   if(error){console.warn('WG-REVIEW load',error);return;}
   WGR.rows={};(data||[]).forEach(r=>{WGR.rows[r.post_key]=r;});
+  /* WG-ASSIGN */
+  {const t=await sb.rpc('ybh_assignees');WGR.team=(t&&t.data)||[];}
   WGR.loaded=true;wgrPaintAll();
   if(!WGR.bound){WGR.bound=true;v.addEventListener('click',wgrClick);}
 }
@@ -3025,11 +3046,30 @@ async function wgrAct(c,action,note){
   toast(action==='approve'?K+' approved':action==='changes'?'Thanks, we have your feedback':action==='comment'?(note?'Comment saved':'Comment removed'):'Updated');
   return true;
 }
+/* WG-ASSIGN: Assign (clinic, emailed) and Mark as published (Ready to Rank team), Jhen 7/12/2026 */
+async function wgrAssign(c,email,note){
+  const {data,error}=await sb.rpc('ybh_post_assign',{p_key:c.dataset.wgrKey,p_email:email,p_note:note||null,
+    p_label:wgrLabel(c),p_kind:c.dataset.wgrKind,p_location:'warragul'});
+  if(error){const m=error.message||'';toast(m.includes('Pick someone')?'Pick someone from your team':m.includes('view but not')?'Your login can view but not assign':'Couldn’t save that. Try again.');return false;}
+  if(data)WGR.rows[data.post_key]=data;
+  wgrPaint(c);
+  toast(email?'Assigned to '+(data&&data.assigned_to||'them')+', we’ve emailed them':'Assignment removed');
+  return true;
+}
+async function wgrPublish(c,on){
+  const {data,error}=await sb.rpc('ybh_post_publish',{p_key:c.dataset.wgrKey,p_on:on,
+    p_label:wgrLabel(c),p_kind:c.dataset.wgrKind,p_location:'warragul'});
+  if(error){toast('Couldn’t save that. Try again.');return false;}
+  if(data)WGR.rows[data.post_key]=data;
+  wgrPaint(c);
+  toast(on?'Marked as published':'Published mark removed');
+  return true;
+}
 async function wgrClick(e){
   const t=e.target.closest('[data-wgr]'); if(!t)return;
   const c=t.closest('.sp-card'); if(!c||!c.dataset.wgrKey)return;
   const a=t.dataset.wgr, box=n=>c.querySelector(`[data-wgrbox="${n}"]`);
-  if(a==='chg'||a==='cm'){c.querySelectorAll('[data-wgrbox]').forEach(b=>b.hidden=true);const b=box(a);b.hidden=false;b.querySelector('textarea').focus();return;}
+  if(a==='chg'||a==='cm'||a==='as'){c.querySelectorAll('[data-wgrbox]').forEach(b=>b.hidden=true);const b=box(a);b.hidden=false;(b.querySelector('select')||b.querySelector('textarea')).focus();return;}
   if(a==='cancel'){t.closest('[data-wgrbox]').hidden=true;return;}
   t.disabled=true;
   if(a==='approve')await wgrAct(c,'approve');
@@ -3037,6 +3077,11 @@ async function wgrClick(e){
   else if(a==='sendchg'){const v=box('chg').querySelector('textarea').value.trim();if(v.length<3){toast('Tell us what to change first');t.disabled=false;return;}await wgrAct(c,'changes',v);}
   else if(a==='sendcm'){const v=box('cm').querySelector('textarea').value.trim();if(!v){toast('Write a comment first');t.disabled=false;return;}await wgrAct(c,'comment',v);}
   else if(a==='delcm')await wgrAct(c,'comment','');
+  /* WG-ASSIGN */
+  else if(a==='sendas'){const b=box('as'),em=b.querySelector('select').value;if(!em){toast('Choose someone first');t.disabled=false;return;}
+    await wgrAssign(c,em,b.querySelector('textarea').value.trim());}
+  else if(a==='unas')await wgrAssign(c,null,null);
+  else if(a==='pub'||a==='unpub')await wgrPublish(c,a==='pub');
   if(document.body.contains(t))t.disabled=false;
 }
 {const _wgrBoot=boot;boot=async function(){await _wgrBoot();wgrLoad();};}
@@ -3207,7 +3252,7 @@ wgmStrip();
      the read list resolve with an error instead of reaching the database, and a toast says why. */
   function guardWrites(){
     if(sb.__cvGuard)return; sb.__cvGuard=true;
-    const READ=new Set(['ybh_gbp','ybh_gbp_posts','ybh_post_reviews_list']);
+    const READ=new Set(['ybh_gbp','ybh_gbp_posts','ybh_post_reviews_list','ybh_assignees']);
     const refuse=()=>{setTimeout(()=>{try{toast('Client view is read-only. Exit client view to make changes.');}catch(e){}},60);
       return Promise.resolve({data:null,error:{message:'Client view is read-only. Exit client view to make changes.'}});};
     const from=sb.from.bind(sb), rpc=sb.rpc.bind(sb);
