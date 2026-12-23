@@ -2990,6 +2990,14 @@ async function loadPosts(){
 }
 // Monday of the week, as YYYY-MM-DD, so Mon/Wed/Fri sit together
 function wkOf(d){const x=new Date(d+'T00:00:00');x.setDate(x.getDate()-((x.getDay()+6)%7));return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');}
+/* WG-RESOLVE (Jhen 23/12/2026): Resolve on the clinic's feedback and comments, team only, like the Content plan.
+   The database posts to Slack and emails whoever wrote it once things are quiet for an hour. */
+function wgGbpRes(r){return !!(!r.approved&&!r.not_approved&&r.not_approved_reason&&r.na_resolved_at);}
+function wgFbBox(label,text,res,by,at,attr,cls){
+  return `<div class="${cls||'gp-fb'}${res?' wg-res':''}"><b>${label}${res?'<span class="wg-reslbl">&#10003; Resolved</span>':''}</b>${esc(text||'')}`
+    +(res&&at?`<div class="wg-resby">${ME.staff&&by?'Resolved by '+esc(by)+', ':'Resolved '}${esc(fmtWhen(at))}</div>`:'')
+    +(ME.staff?`<div class="wg-resrow"><button type="button" class="wg-resbtn" ${attr} data-to="${res?'0':'1'}" title="${res?'Open it again':'Mark it done. If the clinic wrote it, they are emailed once things are quiet for an hour.'}">${res?'Reopen':'&#10003; Resolve'}</button></div>`:'')+'</div>';
+}
 function postCard(r){
   const done=r.approved, chg=r.not_approved, open=!!POSTS.open[r.id];
   const sub=r.post_type==='service_question'?r.target_area:r.post_type==='ai_query'?`&ldquo;${esc(r.target_query)}&rdquo;`:'Promotes a Your Body Hub blog';
@@ -3004,7 +3012,7 @@ function postCard(r){
         <div class="gp-cta"><span>Button</span><b>${esc(r.post_cta||'')}</b>${r.target_url?`<a href="${esc(r.target_url)}" target="_blank" rel="noopener">${esc(r.target_url.replace(/^https?:\/\//,''))}</a>`:''}</div>
         ${(r.hashtags||[]).length?`<div class="gp-tags">${r.hashtags.map(h=>'#'+esc(h)).join(' ')}</div>`:''}
       </div>
-      ${chg?`<div class="gp-fb"><b>Your feedback</b>${esc(r.not_approved_reason||'')}</div>`:''}
+      ${chg||wgGbpRes(r)?wgFbBox(ME.staff?'Client feedback':'Your feedback',r.not_approved_reason,wgGbpRes(r),r.na_resolved_name,r.na_resolved_at,`data-gpres="${r.id}"`):''}
       <div class="gp-acts">
         ${done?`<button type="button" class="btn2 ghost" data-undo="${r.id}">Undo approval</button>`
               :`<button type="button" class="btn2 pri" data-ok="${r.id}">Approve post</button><button type="button" class="btn2" data-chg="${r.id}">${chg?'Update feedback':'Not approved'}</button>`}
@@ -3048,7 +3056,12 @@ document.getElementById('posts-body').addEventListener('click',async e=>{
   if(d.chg){const box=document.querySelector(`[data-rej="${d.chg}"]`);box.hidden=false;box.querySelector('textarea').focus();return;}
   if(d.cancel){document.querySelector(`[data-rej="${d.cancel}"]`).hidden=true;return;}
   t.disabled=true;
-  if(d.ok)await postAct([d.ok],'approve');
+  if(d.gpres){  /* WG-RESOLVE */
+    const on=d.to==='1',{error}=await sb.rpc('ybh_gbp_post_resolve',{p_id:d.gpres,p_resolved:on});
+    if(error)toast('Couldn’t save that. Try again.');
+    else{const {data:rows}=await sb.rpc('ybh_gbp_posts');if(rows)POSTS.rows=rows;paintPosts();toast(on?'Resolved. It is back with the clinic for approval':'Reopened');}
+  }
+  else if(d.ok)await postAct([d.ok],'approve');
   else if(d.week)await postAct(d.week.split(','),'approve');
   else if(d.undo)await postAct([d.undo],'undo');
   else if(d.send){const v=document.getElementById('rj-'+d.send).value.trim();if(v.length<3){toast('Tell us what to change first');t.disabled=false;return;}await postAct([d.send],'changes',v);}
@@ -3077,6 +3090,15 @@ tabs.posts.addEventListener('click',()=>{if(!POSTS.loaded)loadPosts();});
   .wgr-as{margin-top:8px;font-size:12.5px;color:var(--ink-soft)}
   .wgr-as b{color:var(--purple-deep)}
   .wgr select{width:100%;box-sizing:border-box;border:2px solid var(--lilac-2);border-radius:10px;padding:8px 10px;font:inherit;font-size:14px;background:#fff;margin-bottom:8px}
+  /* WG-RESOLVE */
+  .gp-fb.wg-res,.wgr-cm.wg-res{background:#f1f1f3;color:#6b6570}
+  .gp-fb.wg-res b,.wgr-cm.wg-res b{color:#6b6570}
+  .wg-reslbl{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:20px;background:#dff3e7;color:#12693f;font-size:11px}
+  .wg-resby{font-size:12px;margin-top:4px}
+  .wg-resrow{margin-top:8px}
+  .wg-resbtn{appearance:none;border:1px solid #12693f;background:#fff;color:#12693f;border-radius:20px;padding:4px 13px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+  .wg-res .wg-resbtn{border-color:#8b8590;color:#5d5763}
+  .wg-resbtn:disabled{opacity:.5}
   .pill.pubd{background:#e3f0ff;color:#1b4f9c}
   .sp-card.wgr-pubd{box-shadow:inset 0 4px 0 #1b4f9c;border-color:#1b4f9c}`;
   document.head.appendChild(css);
@@ -3097,6 +3119,7 @@ function wgrLabel(c){
 }
 function wgrCanApprove(){return !!(ME.approve||ME.admin);}
 function wgrCanComment(){return ME.comment!==false||!!ME.admin;}
+function wgrCmRes(r){return !!(r.comment&&r.comment_resolved_at&&Date.parse(r.comment_resolved_at)>=Date.parse(r.comment_at));}  /* WG-RESOLVE */
 function wgrHtml(k,kind){
   const r=WGR.rows[k]||{}, done=r.status==='approved', chg=r.status==='changes', K=kind==='story'?'story':'post';
   const when=r.status_at?fmtWhen(r.status_at):'';
@@ -3105,8 +3128,9 @@ function wgrHtml(k,kind){
     +(r.published_at?`<span class="pill pubd">Published</span><span>${esc(fmtWhen(r.published_at))}</span>`:'')+`</div>`;
   /* WG-ASSIGN: who the clinic has asked to review it */
   if(r.assigned_to)h+=`<div class="wgr-as">Assigned to <b>${esc(r.assigned_to)}</b>${r.assigned_by?' by '+esc(r.assigned_by):''}${r.assigned_at?', '+esc(fmtWhen(r.assigned_at)):''}${r.assign_note?'<br>'+esc(r.assign_note):''}</div>`;
-  if(chg&&r.feedback)h+=`<div class="gp-fb"><b>${ME.staff?'Client feedback':'Your feedback'}${r.status_by?' ('+esc(r.status_by)+')':''}</b>${esc(r.feedback)}</div>`;
-  if(r.comment)h+=`<div class="wgr-cm"><b>Comment${r.comment_by?' from '+esc(r.comment_by):''}</b>${esc(r.comment)}</div>`;
+  /* WG-RESOLVE */
+  if(r.feedback&&!done)h+=wgFbBox((ME.staff?'Client feedback':'Your feedback')+(r.status_by?' ('+esc(r.status_by)+')':''),r.feedback,!chg,r.feedback_resolved_by,r.feedback_resolved_at,`data-wgr="${chg?'resfb':'reofb'}"`);
+  if(r.comment){const cr=wgrCmRes(r);h+=wgFbBox('Comment'+(r.comment_by?' from '+esc(r.comment_by):''),r.comment,cr,r.comment_resolved_by,r.comment_resolved_at,`data-wgr="${cr?'reocm':'rescm'}"`,'wgr-cm');}
   h+='<div class="gp-acts">';
   /* WG-DOWNLOAD: team only Download for the post or story image, so whoever uploads it to Instagram and
      Facebook saves the exact file shown on the card (Jhen 20/11/2026, same idea as the hub's GBP Download).
@@ -3191,6 +3215,15 @@ async function wgrPublish(c,on){
   toast(on?'Marked as published':'Published mark removed');
   return true;
 }
+/* WG-RESOLVE */
+async function wgrResolve(c,what,on){
+  const {data,error}=await sb.rpc('ybh_post_resolve',{p_key:c.dataset.wgrKey,p_what:what,p_resolved:on});
+  if(error){toast('Couldn’t save that. Try again.');return false;}
+  if(data)WGR.rows[data.post_key]=data;
+  wgrPaint(c);
+  toast(!on?'Reopened':what==='feedback'?'Resolved. It is back with the clinic for approval':'Resolved');
+  return true;
+}
 async function wgrClick(e){
   const t=e.target.closest('[data-wgr]'); if(!t)return;
   const c=t.closest('.sp-card'); if(!c||!c.dataset.wgrKey)return;
@@ -3208,6 +3241,8 @@ async function wgrClick(e){
     await wgrAssign(c,em,b.querySelector('textarea').value.trim());}
   else if(a==='unas')await wgrAssign(c,null,null);
   else if(a==='pub'||a==='unpub')await wgrPublish(c,a==='pub');
+  /* WG-RESOLVE */
+  else if(['resfb','reofb','rescm','reocm'].includes(a))await wgrResolve(c,a.endsWith('fb')?'feedback':'comment',a.startsWith('res'));
   if(document.body.contains(t))t.disabled=false;
 }
 {const _wgrBoot=boot;boot=async function(){await _wgrBoot();wgrLoad();};}
